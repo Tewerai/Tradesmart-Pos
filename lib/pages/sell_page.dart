@@ -14,6 +14,7 @@ import 'package:tradesmart/pages/services/notification_services.dart';
 import '../services/inventory_service.dart';
 import 'package:vibration/vibration.dart';
 import 'printer2.dart';
+import 'package:permission_handler/permission_handler.dart'; // <--- ADDED FOR NOTIFICATION PERMISSIONS
 
 // --- FIXED IMPORTS HERE ---
 import 'widgets/sell.dart' hide Order, Product, Discount, DiscountType;
@@ -89,6 +90,16 @@ class _SellingPageState extends State<SellingPage> {
   }
 
   Future<void> _initializeNotifications() async {
+    // --- ADDED: Check and request notification permissions ---
+    var status = await Permission.notification.status;
+    if (status.isDenied) {
+      await Permission.notification.request();
+    } else if (status.isPermanentlyDenied) {
+      // Optionally direct user to app settings if permanently denied
+      await openAppSettings();
+    }
+    // ---------------------------------------------------------
+
     await NotificationService.initialize();
     await _loadLowStockThreshold();
     WidgetsBinding.instance.addPostFrameCallback((_) {
