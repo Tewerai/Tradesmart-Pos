@@ -1,0 +1,29 @@
+{
+  "project_info": {
+    "project_number": "977913516566",
+    "project_id": "who-7f41e",
+    "storage_bucket": "who-7f41e.firebasestorage.app"
+  },
+  "client": [
+    {
+      "client_info": {
+        "mobilesdk_app_id": "1:977913516566:android:405ef4867b6792ff699b37",
+        "android_client_info": {
+          "package_name": "tradesmart.pos.com"
+        }
+      },
+      "oauth_client": [],
+      "api_key": [
+        {
+          "current_key": "AIzaSyBP6mKkX-05k-T6Z4DBLfX3qknN23Twu8E"
+        }
+      ],
+      "services": {
+        "appinvite_service": {
+          "other_platform_oauth_client": []
+        }
+      }
+    }
+  ],
+  "configuration_version": "1"
+}

@@ -1,14 +1,86 @@
-import 'pages/home.dart';
-import 'pages/login.dart';
+import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
- import 'dart:io';
+import 'package:firebase_core/firebase_core.dart';
+import 'package:firebase_messaging/firebase_messaging.dart';
+import 'package:http/http.dart' as http; // <--- ADDED MISSING IMPORT
+import 'firebase_options.dart'; 
 
+// Your existing page imports
+import 'pages/home.dart';
+import 'pages/login.dart';
 
-void main() {
-   HttpOverrides.global = MyHttpOverrides();
+// 1. Background message handler
+@pragma('vm:entry-point')
+Future<void> _firebaseMessagingBackgroundHandler(RemoteMessage message) async {
+  await Firebase.initializeApp(options: DefaultFirebaseOptions.currentPlatform);
+  print("Handling a background message: ${message.messageId}");
+}
+
+void main() async {
+  WidgetsFlutterBinding.ensureInitialized();
+
+  HttpOverrides.global = MyHttpOverrides();
+
+  await Firebase.initializeApp(
+    options: DefaultFirebaseOptions.currentPlatform,
+  );
+
+  FirebaseMessaging.onBackgroundMessage(_firebaseMessagingBackgroundHandler);
+
+  FirebaseMessaging messaging = FirebaseMessaging.instance;
+  NotificationSettings settings = await messaging.requestPermission(
+    alert: true,
+    badge: true,
+    sound: true,
+  );
+
+  if (settings.authorizationStatus == AuthorizationStatus.authorized) {
+    print('✅ User granted notification permission');
+  } else {
+    print('❌ User declined or has not accepted permission');
+  }
+
+  String? token = await messaging.getToken();
+  print('========================================');
+  print('YOUR FCM TOKEN: $token');
+  print('========================================');
+
+  // <--- ADDED: Automatically save the token to your PHP backend
+  await _saveFcmTokenToServer(token); 
+
+  FirebaseMessaging.onMessage.listen((RemoteMessage message) {
+    print('Got a message whilst in the foreground!');
+    print('Title: ${message.notification?.title}');
+    print('Body: ${message.notification?.body}');
+  });
 
   runApp(MyApp());
+}
+
+// <--- ADDED: Function to send token to save_fcm_token.php
+Future<void> _saveFcmTokenToServer(String? token) async {
+  if (token == null) return;
+  
+  try {
+    final prefs = await SharedPreferences.getInstance();
+    final shopid = prefs.getString('username'); // This matches the 'username' key you save on login
+
+    if (shopid != null && shopid.isNotEmpty) {
+      final response = await http.post(
+        Uri.parse('https://blueichor.org/save_fcm_token.php'),
+        body: {
+          'username': shopid,
+          'fcm_token': token,
+        },
+      );
+      print('Server response for token save: ${response.body}');
+    } else {
+      print('No shopid found in preferences yet. Token will be saved on next login.');
+    }
+  } catch (e) {
+    print('❌ Failed to save FCM token to server: $e');
+  }
 }
 
 class MyApp extends StatelessWidget {
@@ -16,6 +88,7 @@ class MyApp extends StatelessWidget {
   Widget build(BuildContext context) {
     return MaterialApp(
       home: CheckLogin(),
+      debugShowCheckedModeBanner: false,
     );
   }
 }
@@ -37,16 +110,14 @@ class _CheckLoginState extends State<CheckLogin> {
     String? username = prefs.getString('username');
 
     if (username == null) {
-      // If username is not found, navigate to Login Page
       Navigator.pushReplacement(
         context,
         MaterialPageRoute(builder: (context) => LoginPag()),
       );
     } else {
-      // If username exists, navigate to your main page or dashboard
       Navigator.pushReplacement(
         context,
-        MaterialPageRoute(builder: (context) => HomePage()), // Replace with your main page
+        MaterialPageRoute(builder: (context) => HomePage()),
       );
     }
   }
@@ -55,16 +126,13 @@ class _CheckLoginState extends State<CheckLogin> {
   Widget build(BuildContext context) {
     return Scaffold(
       body: Center(
-        child: CircularProgressIndicator(), // Show loading indicator while checking
+        child: CircularProgressIndicator(),
       ),
     );
   }
 }
 
-
-
 class MainPage extends StatelessWidget {
-  // Build your main page here
   @override
   Widget build(BuildContext context) {
     return Scaffold(
@@ -72,7 +140,7 @@ class MainPage extends StatelessWidget {
         title: Text('Main Page'),
       ),
       body: Center(
-        child: Text('Main Page Content'), // Placeholder for main page content
+        child: Text('Main Page Content'),
       ),
     );
   }
