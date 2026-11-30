@@ -76,7 +76,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 
   Future<void> _checkPasswordRequirement() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
-    bool requirePassword = prefs.getBool('_addPasswordForFinance') ?? false;
+    bool requirePassword = prefs.getBool('addPasswordForFinance') ?? false;
     if (requirePassword) {
       _showPasswordDialog();
     }

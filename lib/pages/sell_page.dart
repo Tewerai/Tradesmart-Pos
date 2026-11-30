@@ -552,11 +552,11 @@ class _SellingPageState extends State<SellingPage> {
             },
             tooltip: 'Stock Settings',
           ),
-          IconButton(
+         /* IconButton(
             icon: const Icon(Icons.notifications_active),
             onPressed: _manualStockCheck,
             tooltip: 'Check stock levels',
-          ),
+          ),*/
           IconButton(
             icon: const Icon(Icons.notification_important),
             onPressed: _resetNotificationTracking,
