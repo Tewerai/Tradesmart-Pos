@@ -74,7 +74,7 @@ class _UpdateStockPageState extends State<UpdateStockPage> {
   }
   Future<void> _checkPasswordRequirement() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
-    bool requirePassword = prefs.getBool('addPasswordForUploadStock') ?? false;
+    bool requirePassword = prefs.getBool('addPasswordForUpdateStock') ?? false;
     if (requirePassword) {
       _showPasswordDialog();
     }

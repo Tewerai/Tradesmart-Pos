@@ -1,6 +1,7 @@
 import 'dart:io';
 import 'package:fl_chart/fl_chart.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_inappwebview/flutter_inappwebview.dart'; // Added for WebView
 import 'package:intl/intl.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:share_plus/share_plus.dart';
@@ -8,12 +9,13 @@ import 'package:shared_preferences/shared_preferences.dart';
 import '../models/finance.dart';
 import 'analytics_api.dart';
 import 'finance_api.dart';
-import '../models/analytics.dart'
-    hide ProductSoldDetail, PurchaseDetail;
+import '../models/analytics.dart' hide ProductSoldDetail, PurchaseDetail;
+
 enum ViewMode { recent, profits, topSellers, lowSellers, lowStock, expenses, guards }
 
 class AnalyticsPage extends StatefulWidget {
   const AnalyticsPage({super.key});
+
   @override
   State<AnalyticsPage> createState() => _AnalyticsPageState();
 }
@@ -56,7 +58,6 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
   bool _showDetailProfit = true;
   String password = '';
 
-
   @override
   void initState() {
     super.initState();
@@ -75,7 +76,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 
   Future<void> _checkPasswordRequirement() async {
     SharedPreferences prefs = await SharedPreferences.getInstance();
-    bool requirePassword = prefs.getBool('addPasswordForUploadStock') ?? false;
+    bool requirePassword = prefs.getBool('_addPasswordForFinance') ?? false;
     if (requirePassword) {
       _showPasswordDialog();
     }
@@ -91,7 +92,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
             context: context,
             builder: (BuildContext context) {
               return AlertDialog(
-                title: Text('Enter Password'),
+                title: const Text('Enter Password'),
                 content: StatefulBuilder(
                   builder: (BuildContext context, StateSetter setState) {
                     return Column(
@@ -113,14 +114,13 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
                 ),
                 actions: <Widget>[
                   TextButton(
-                    child: Text('Cancel'),
+                    child: const Text('Cancel'),
                     onPressed: () => Navigator.of(context).pop(false),
                   ),
                   TextButton(
-                    child: Text('Submit'),
+                    child: const Text('Submit'),
                     onPressed: () async {
-                      SharedPreferences prefs =
-                          await SharedPreferences.getInstance();
+                      SharedPreferences prefs = await SharedPreferences.getInstance();
                       String savedPassword = prefs.getString('password') ?? '';
                       if (passwordController.text == savedPassword) {
                         Navigator.of(context).pop(true);
@@ -274,48 +274,121 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           ),
         ],
       ),
-      body: _loading && _summary == null
-          ? const Center(child: CircularProgressIndicator())
-          : _error != null
-              ? _ErrorView(message: _error!, onRetry: _reload)
-              : ListView(
-                  padding: const EdgeInsets.all(16),
-                  children: [
-                    _StatCards(summary: _summary!,
-                        onDownload: _downloadExcel, downloading: _downloading),
-                    const SizedBox(height: 20),
-                    _Controls(
-                      view: _view, date: _date,
-                      onViewChanged: (v) { setState(() => _view = v); _reload(); },
-                      onDateChanged: (d) {
-                        setState(() => _date = d);
-                        _reload();
-                        _loadFinance();
-                      },
-                    ),
-                    const SizedBox(height: 16),
-                    if (_loading) const LinearProgressIndicator(),
-                    const SizedBox(height: 8),
-                    _buildTable(),
+      // WRAPPED IN STACK TO ALLOW OVERLAY RENDERING
+      body: Stack(
+        children: [
+          _loading && _summary == null
+              ? const Center(child: CircularProgressIndicator())
+              : _error != null
+                  ? _ErrorView(message: _error!, onRetry: _reload)
+                  : ListView(
+                      padding: const EdgeInsets.all(16),
+                      children: [
+                        _StatCards(summary: _summary!, onDownload: _downloadExcel, downloading: _downloading),
+                        const SizedBox(height: 20),
+                        _Controls(
+                          view: _view, date: _date,
+                          onViewChanged: (v) { setState(() => _view = v); _reload(); },
+                          onDateChanged: (d) {
+                            setState(() => _date = d);
+                            _reload();
+                            _loadFinance();
+                          },
+                        ),
+                        const SizedBox(height: 16),
+                        if (_loading) const LinearProgressIndicator(),
+                        const SizedBox(height: 8),
+                        _buildTable(),
 
-                    // ====== FINANCE SECTION (inline) ======
-                    const Padding(
-                      padding: EdgeInsets.symmetric(vertical: 24),
-                      child: Divider(thickness: 2),
+                        const Padding(
+                          padding: EdgeInsets.symmetric(vertical: 24),
+                          child: Divider(thickness: 2),
+                        ),
+                        const Text('Financial Details',
+                            style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
+                        const SizedBox(height: 12),
+                        ..._buildFinanceSection(),
+                      ],
                     ),
-                    const Text('Financial Details',
-                        style: TextStyle(fontSize: 22, fontWeight: FontWeight.bold)),
-                    const SizedBox(height: 12),
-                    ..._buildFinanceSection(),
-                  ],
+
+          // OVERLAY: Dimmed background
+          if (_selectedPoint != null)
+            Positioned.fill(
+              child: GestureDetector(
+                behavior: HitTestBehavior.opaque,
+                onTap: () => setState(() => _selectedPoint = null),
+                child: Container(color: Colors.black54),
+              ),
+            ),
+            
+          // OVERLAY: Draggable Detail Panel
+          if (_selectedPoint != null)
+            Positioned(
+              bottom: 0,
+              left: 0,
+              right: 0,
+              child: DraggableScrollableSheet(
+                initialChildSize: 0.85,
+                minChildSize: 0.5,
+                maxChildSize: 0.95,
+                expand: false,
+                builder: (context, scrollController) => Container(
+                  decoration: const BoxDecoration(
+                    color: Colors.white,
+                    borderRadius: BorderRadius.vertical(top: Radius.circular(20)),
+                  ),
+                  child: _InlineDetailPanel(
+                    scrollController: scrollController,
+                    point: _selectedPoint!,
+                    loading: _detailLoading,
+                    error: _detailError,
+                    summary: _detailSummary,
+                    products: _detailProducts,
+                    purchases: _detailPurchases,
+                    showProducts: _showDetailProducts,
+                    showPurchases: _showDetailPurchases,
+                    showProfit: _showDetailProfit,
+                    onToggleProducts: () => setState(() => _showDetailProducts = !_showDetailProducts),
+                    onTogglePurchases: () => setState(() => _showDetailPurchases = !_showDetailPurchases),
+                    onToggleProfit: () => setState(() => _showDetailProfit = !_showDetailProfit),
+                    onClose: () => setState(() => _selectedPoint = null),
+                  ),
                 ),
+              ),
+            ),
+        ],
+      ),
     );
   }
 
   Widget _buildTable() {
     switch (_view) {
       case ViewMode.recent:
-        return _RecentTable(rows: _recentOrders ?? [], currency: _summary!.currency);
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            _RecentTable(rows: _recentOrders ?? [], currency: _summary!.currency),
+            const SizedBox(height: 12),
+            Center(
+              child: ElevatedButton.icon(
+                icon: const Icon(Icons.open_in_new),
+                label: const Text('View More'),
+                onPressed: () {
+                  // TODO: Replace with your actual target URL
+                  Navigator.push(
+                    context,
+                    MaterialPageRoute(
+                      builder: (context) => const WebViewScreen(
+                        url: 'https://aphel.blueichor.org/recent-orders',
+                        title: 'Recent Orders',
+                      ),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ],
+        );
       case ViewMode.profits:
         return _ProfitTable(p: _profit!);
       case ViewMode.topSellers:
@@ -346,8 +419,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
           child: Padding(
             padding: const EdgeInsets.all(16),
             child: Column(children: [
-              Text('Finance: $_financeError',
-                  style: const TextStyle(color: Colors.red)),
+              Text('Finance: $_financeError', style: const TextStyle(color: Colors.red)),
               const SizedBox(height: 8),
               ElevatedButton(onPressed: _loadFinance, child: const Text('Retry')),
             ]),
@@ -359,8 +431,7 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
     return [
       _FinanceCards(data: f),
       const SizedBox(height: 24),
-      const Text('Revenue vs Expenditure',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const Text('Revenue vs Expenditure', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 8),
       _FinanceFilters(
         view: _financeView, type: _financeType, date: _date,
@@ -382,33 +453,14 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
       if (f.graphData.isEmpty)
         const Padding(
           padding: EdgeInsets.all(24),
-          child: Text('No graph data for this period.',
-              style: TextStyle(color: Colors.grey)),
+          child: Text('No graph data for this period.', style: TextStyle(color: Colors.grey)),
         )
       else
         _FinanceChart(data: f.graphData, onPointTap: _openDetail),
       const SizedBox(height: 8),
-      Text('💡 Tap any point to see the daily breakdown below.',
-          style: TextStyle(fontSize: 12, color: Colors.grey[600])),
-
-      if (_selectedPoint != null) ...[
-        const SizedBox(height: 16),
-        _InlineDetailPanel(
-          point: _selectedPoint!,
-          loading: _detailLoading,
-          error: _detailError,
-          summary: _detailSummary,
-          products: _detailProducts,
-          purchases: _detailPurchases,
-          showProducts: _showDetailProducts,
-          showPurchases: _showDetailPurchases,
-          showProfit: _showDetailProfit,
-          onToggleProducts: () => setState(() => _showDetailProducts = !_showDetailProducts),
-          onTogglePurchases: () => setState(() => _showDetailPurchases = !_showDetailPurchases),
-          onToggleProfit: () => setState(() => _showDetailProfit = !_showDetailProfit),
-          onClose: () => setState(() => _selectedPoint = null),
-        ),
-      ],
+      const Text('💡 Tap any point to see the daily breakdown.', style: TextStyle(fontSize: 12, color: Colors.grey)),
+      
+      // REMOVED INLINE _InlineDetailPanel FROM HERE. IT IS NOW AN OVERLAY IN build().
 
       const SizedBox(height: 24),
       _FinanceExpensesTable(
@@ -425,7 +477,53 @@ class _AnalyticsPageState extends State<AnalyticsPage> {
 }
 
 // ==========================================================================
-// Existing analytics widgets
+// NEW: WebView Screen for "View More"
+// ==========================================================================
+class WebViewScreen extends StatefulWidget {
+  final String url;
+  final String title;
+  const WebViewScreen({super.key, required this.url, required this.title});
+
+  @override
+  State<WebViewScreen> createState() => _WebViewScreenState();
+}
+
+class _WebViewScreenState extends State<WebViewScreen> {
+  InAppWebViewController? webViewController;
+  double progress = 0;
+
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      appBar: AppBar(
+        title: Text(widget.title),
+        actions: [
+          IconButton(
+            icon: const Icon(Icons.refresh),
+            onPressed: () => webViewController?.reload(),
+          ),
+        ],
+      ),
+      body: Stack(
+        children: [
+          InAppWebView(
+            initialUrlRequest: URLRequest(url: WebUri(widget.url)),
+            onWebViewCreated: (controller) {
+              webViewController = controller;
+            },
+            onProgressChanged: (controller, p) {
+              setState(() => progress = p / 100);
+            },
+          ),
+          if (progress < 1.0) const LinearProgressIndicator(),
+        ],
+      ),
+    );
+  }
+}
+
+// ==========================================================================
+// Existing analytics widgets (Unchanged)
 // ==========================================================================
 
 class _StatCards extends StatelessWidget {
@@ -438,24 +536,16 @@ class _StatCards extends StatelessWidget {
   Widget build(BuildContext context) {
     final cards = [
       _card('Orders Complete', '${summary.orders}', Icons.shopping_cart, Colors.blue),
-      _card('Total Sale',
-          '${summary.currency}${summary.revenue.toStringAsFixed(2)}',
-          Icons.attach_money, Colors.green),
-      _card('Available Stock', '${summary.availableStock}',
-          Icons.inventory, Colors.orange),
-      _card('Download Data', downloading ? 'Working…' : 'Excel',
-          Icons.file_download, Colors.purple,
+      _card('Total Sale', '${summary.currency}${summary.revenue.toStringAsFixed(2)}', Icons.attach_money, Colors.green),
+      _card('Available Stock', '${summary.availableStock}', Icons.inventory, Colors.orange),
+      _card('Download Data', downloading ? 'Working…' : 'Excel', Icons.file_download, Colors.purple,
           onTap: downloading ? null : onDownload,
-          trailing: downloading
-              ? const SizedBox(width: 16, height: 16,
-                  child: CircularProgressIndicator(strokeWidth: 2))
-              : null),
+          trailing: downloading ? const SizedBox(width: 16, height: 16, child: CircularProgressIndicator(strokeWidth: 2)) : null),
     ];
     return Wrap(spacing: 12, runSpacing: 12, children: cards);
   }
 
-  Widget _card(String title, String value, IconData icon, Color color,
-      {VoidCallback? onTap, Widget? trailing}) {
+  Widget _card(String title, String value, IconData icon, Color color, {VoidCallback? onTap, Widget? trailing}) {
     return SizedBox(
       width: 165, height: 100,
       child: Card(
@@ -474,9 +564,7 @@ class _StatCards extends StatelessWidget {
                   Text(title, style: const TextStyle(fontSize: 12, color: Colors.grey)),
                   const SizedBox(height: 4),
                   Row(children: [
-                    Expanded(child: Text(value,
-                        style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold),
-                        overflow: TextOverflow.ellipsis)),
+                    Expanded(child: Text(value, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold), overflow: TextOverflow.ellipsis)),
                     if (trailing != null) trailing,
                   ]),
                 ],
@@ -494,8 +582,7 @@ class _Controls extends StatelessWidget {
   final DateTime date;
   final ValueChanged<ViewMode> onViewChanged;
   final ValueChanged<DateTime> onDateChanged;
-  const _Controls({required this.view, required this.date,
-      required this.onViewChanged, required this.onDateChanged});
+  const _Controls({required this.view, required this.date, required this.onViewChanged, required this.onDateChanged});
 
   @override
   Widget build(BuildContext context) {
@@ -512,8 +599,7 @@ class _Controls extends StatelessWidget {
         DropdownButton<ViewMode>(
           value: view,
           onChanged: (v) => v != null ? onViewChanged(v) : null,
-          items: ViewMode.values.map((v) =>
-              DropdownMenuItem(value: v, child: Text(label[v]!))).toList(),
+          items: ViewMode.values.map((v) => DropdownMenuItem(value: v, child: Text(label[v]!))).toList(),
         ),
         OutlinedButton.icon(
           icon: const Icon(Icons.calendar_today, size: 16),
@@ -946,8 +1032,7 @@ class _FinanceExpensesTable extends StatelessWidget {
                   ]),
                 DataRow(cells: [
                   const DataCell(Text('Total', style: TextStyle(fontWeight: FontWeight.bold))),
-                  DataCell(Text('\$${total.toStringAsFixed(2)}',
-                      style: const TextStyle(fontWeight: FontWeight.bold))),
+                  DataCell(Text('\$${total.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold))),
                   const DataCell(Text('')),
                   const DataCell(Text('')),
                 ]),
@@ -955,8 +1040,7 @@ class _FinanceExpensesTable extends StatelessWidget {
             ),
           ),
         if (expenses.length > 8)
-          TextButton(onPressed: onToggle,
-              child: Text(showAll ? 'See Less' : 'See More (${expenses.length - 8} more)')),
+          TextButton(onPressed: onToggle, child: Text(showAll ? 'See Less' : 'See More (${expenses.length - 8} more)')),
       ],
     );
   }
@@ -980,8 +1064,7 @@ class _FinanceProductsPie extends StatelessWidget {
     final other = sorted.skip(5).fold<double>(0, (s, p) => s + p.value);
     final slices = <ProductStat>[
       ...top,
-      if (other > 0)
-        ProductStat(name: 'Other', value: other, sold: 0, amount: 0, profit: 0),
+      if (other > 0) ProductStat(name: 'Other', value: other, sold: 0, amount: 0, profit: 0),
     ];
     const colors = [Colors.blue, Colors.green, Colors.orange, Colors.purple, Colors.red, Colors.grey];
 
@@ -1018,11 +1101,9 @@ class _FinanceCapital extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     return Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-      const Text('💰 Capital & Inventory Balance',
-          style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
+      const Text('💰 Capital & Inventory Balance', style: TextStyle(fontSize: 18, fontWeight: FontWeight.bold)),
       const SizedBox(height: 4),
-      Text('Based on current stock in shop and warehouse.',
-          style: TextStyle(fontSize: 12, color: Colors.grey[600])),
+      Text('Based on current stock in shop and warehouse.', style: TextStyle(fontSize: 12, color: Colors.grey[600])),
       const SizedBox(height: 12),
       Wrap(spacing: 12, runSpacing: 12, children: [
         _tile('Total Items in Stock', '${stats.totalItems} units', Colors.blue),
@@ -1043,15 +1124,16 @@ class _FinanceCapital extends StatelessWidget {
         children: [
           Text(label, style: const TextStyle(fontSize: 11, color: Colors.grey)),
           const SizedBox(height: 6),
-          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color),
-              overflow: TextOverflow.ellipsis),
+          Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color), overflow: TextOverflow.ellipsis),
         ],
       ),
     )),
   );
 }
 
-// ---------- INLINE DETAIL PANEL (expands under the chart on tap) ----------
+// ==========================================================================
+// INLINE DETAIL PANEL (Now accepts ScrollController for DraggableSheet)
+// ==========================================================================
 class _InlineDetailPanel extends StatelessWidget {
   final GraphPoint point;
   final bool loading;
@@ -1061,6 +1143,7 @@ class _InlineDetailPanel extends StatelessWidget {
   final List<PurchaseDetail>? purchases;
   final bool showProducts, showPurchases, showProfit;
   final VoidCallback onToggleProducts, onTogglePurchases, onToggleProfit, onClose;
+  final ScrollController? scrollController; // Added for DraggableScrollableSheet
 
   const _InlineDetailPanel({
     required this.point, required this.loading, required this.error,
@@ -1068,20 +1151,20 @@ class _InlineDetailPanel extends StatelessWidget {
     required this.showProducts, required this.showPurchases, required this.showProfit,
     required this.onToggleProducts, required this.onTogglePurchases,
     required this.onToggleProfit, required this.onClose,
+    this.scrollController,
   });
 
   @override
   Widget build(BuildContext context) {
-    return Card(
-      elevation: 3,
+    return SingleChildScrollView(
+      controller: scrollController,
       child: Padding(
         padding: const EdgeInsets.all(16),
         child: Column(
           crossAxisAlignment: CrossAxisAlignment.start,
           children: [
             Row(children: [
-              Expanded(child: Text('Details for ${point.date}',
-                  style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
+              Expanded(child: Text('Details for ${point.date}', style: const TextStyle(fontSize: 18, fontWeight: FontWeight.bold))),
               IconButton(icon: const Icon(Icons.close), onPressed: onClose),
             ]),
             if (loading)
@@ -1095,146 +1178,84 @@ class _InlineDetailPanel extends StatelessWidget {
                 child: Text('Error: $error', style: const TextStyle(color: Colors.red)),
               )
             else if (summary != null) ...[
-              // Top summary cards
               Wrap(spacing: 12, runSpacing: 12, children: [
-                _mini('Revenue (After Discounts)',
-                    '\$${summary!.totalRevenue.toStringAsFixed(2)}', Colors.green),
-                _mini('Original Revenue',
-                    '\$${summary!.totalOriginalRevenue.toStringAsFixed(2)}', Colors.blue),
-                _mini('Discounts',
-                    '\$${summary!.totalDiscounts.toStringAsFixed(2)}', Colors.orange,
-                    sub: '${summary!.discountedOrders} orders'),
-                _mini('Net Profit',
-                    '\$${(summary!.totalRevenue - summary!.totalCOGS - point.expenditure).toStringAsFixed(2)}',
-                    (summary!.totalRevenue - summary!.totalCOGS - point.expenditure) >= 0
-                        ? Colors.green : Colors.red),
+                _mini('Revenue (After Discounts)', '\$${summary!.totalRevenue.toStringAsFixed(2)}', Colors.green),
+                _mini('Original Revenue', '\$${summary!.totalOriginalRevenue.toStringAsFixed(2)}', Colors.blue),
+                _mini('Discounts', '\$${summary!.totalDiscounts.toStringAsFixed(2)}', Colors.orange, sub: '${summary!.discountedOrders} orders'),
+                _mini('Net Profit', '\$${(summary!.totalRevenue - summary!.totalCOGS - point.expenditure).toStringAsFixed(2)}',
+                    (summary!.totalRevenue - summary!.totalCOGS - point.expenditure) >= 0 ? Colors.green : Colors.red),
               ]),
               const SizedBox(height: 16),
-
-              // Products sold
-              _section(
-                '🛍️ Products Sold (${products?.length ?? 0})',
-                showProducts,
-                onToggleProducts,
-                (products?.isEmpty ?? true)
-                    ? const Text('No products sold.', style: TextStyle(color: Colors.grey))
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          columns: const [
-                            DataColumn(label: Text('Product')),
-                            DataColumn(label: Text('Qty')),
-                            DataColumn(label: Text('Unit')),
-                            DataColumn(label: Text('Cost')),
-                            DataColumn(label: Text('Orig')),
-                            DataColumn(label: Text('Disc')),
-                            DataColumn(label: Text('Final')),
-                            DataColumn(label: Text('Profit')),
-                            DataColumn(label: Text('Margin')),
-                          ],
-                          rows: <DataRow>[
-                            for (final p in products!)
-                              DataRow(cells: [
-                                DataCell(Text(p.product)),
-                                DataCell(Text(p.quantity.toStringAsFixed(0))),
-                                DataCell(Text('\$${p.unitPrice.toStringAsFixed(2)}')),
-                                DataCell(Text('\$${p.stockPrice.toStringAsFixed(2)}')),
-                                DataCell(Text('\$${p.originalTotal.toStringAsFixed(2)}')),
-                                DataCell(Text(
-                                  p.discount > 0
-                                      ? '-\$${p.discount.toStringAsFixed(2)}'
-                                      : '\$0.00',
-                                  style: TextStyle(
-                                      color: p.discount > 0 ? Colors.orange : null),
-                                )),
-                                DataCell(Text('\$${p.finalTotal.toStringAsFixed(2)}',
-                                    style: const TextStyle(fontWeight: FontWeight.bold))),
-                                DataCell(Text('\$${p.profit.toStringAsFixed(2)}',
-                                    style: TextStyle(
-                                        color: p.profit >= 0 ? Colors.green : Colors.red))),
-                                DataCell(Text(
-                                  p.profitMargin != null
-                                      ? '${p.profitMargin!.toStringAsFixed(1)}%'
-                                      : '—',
-                                )),
-                              ]),
-                          ],
-                        ),
+              _section('🛍️ Products Sold (${products?.length ?? 0})', showProducts, onToggleProducts,
+                  (products?.isEmpty ?? true) ? const Text('No products sold.', style: TextStyle(color: Colors.grey))
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        columns: const [
+                          DataColumn(label: Text('Product')), DataColumn(label: Text('Qty')),
+                          DataColumn(label: Text('Unit')), DataColumn(label: Text('Cost')),
+                          DataColumn(label: Text('Orig')), DataColumn(label: Text('Disc')),
+                          DataColumn(label: Text('Final')), DataColumn(label: Text('Profit')),
+                          DataColumn(label: Text('Margin')),
+                        ],
+                        rows: <DataRow>[
+                          for (final p in products!)
+                            DataRow(cells: [
+                              DataCell(Text(p.product)),
+                              DataCell(Text(p.quantity.toStringAsFixed(0))),
+                              DataCell(Text('\$${p.unitPrice.toStringAsFixed(2)}')),
+                              DataCell(Text('\$${p.stockPrice.toStringAsFixed(2)}')),
+                              DataCell(Text('\$${p.originalTotal.toStringAsFixed(2)}')),
+                              DataCell(Text(p.discount > 0 ? '-\$${p.discount.toStringAsFixed(2)}' : '\$0.00',
+                                  style: TextStyle(color: p.discount > 0 ? Colors.orange : null))),
+                              DataCell(Text('\$${p.finalTotal.toStringAsFixed(2)}', style: const TextStyle(fontWeight: FontWeight.bold))),
+                              DataCell(Text('\$${p.profit.toStringAsFixed(2)}', style: TextStyle(color: p.profit >= 0 ? Colors.green : Colors.red))),
+                              DataCell(Text(p.profitMargin != null ? '${p.profitMargin!.toStringAsFixed(1)}%' : '—')),
+                            ]),
+                        ],
                       ),
-              ),
+                    )),
               const SizedBox(height: 16),
-
-              // Purchases
-              _section(
-                '📦 Purchases & Inventory Updates (${purchases?.length ?? 0})',
-                showPurchases,
-                onTogglePurchases,
-                (purchases?.isEmpty ?? true)
-                    ? const Text('No purchases on this date.', style: TextStyle(color: Colors.grey))
-                    : SingleChildScrollView(
-                        scrollDirection: Axis.horizontal,
-                        child: DataTable(
-                          columns: const [
-                            DataColumn(label: Text('Product')),
-                            DataColumn(label: Text('Type')),
-                            DataColumn(label: Text('Before')),
-                            DataColumn(label: Text('After')),
-                            DataColumn(label: Text('Change')),
-                            DataColumn(label: Text('Spent')),
-                            DataColumn(label: Text('Time')),
-                          ],
-                          rows: <DataRow>[
-                            for (final p in purchases!)
-                              DataRow(cells: [
-                                DataCell(Text(p.productName)),
-                                DataCell(Text(p.updateType)),
-                                DataCell(Text(p.oldValue.toStringAsFixed(0))),
-                                DataCell(Text(p.newValue.toStringAsFixed(0))),
-                                DataCell(Text(p.change.toStringAsFixed(0))),
-                                DataCell(Text('\$${p.amountSpent.toStringAsFixed(2)}')),
-                                DataCell(Text(p.time)),
-                              ]),
-                          ],
-                        ),
+              _section('📦 Purchases & Inventory Updates (${purchases?.length ?? 0})', showPurchases, onTogglePurchases,
+                  (purchases?.isEmpty ?? true) ? const Text('No purchases on this date.', style: TextStyle(color: Colors.grey))
+                  : SingleChildScrollView(
+                      scrollDirection: Axis.horizontal,
+                      child: DataTable(
+                        columns: const [
+                          DataColumn(label: Text('Product')), DataColumn(label: Text('Type')),
+                          DataColumn(label: Text('Before')), DataColumn(label: Text('After')),
+                          DataColumn(label: Text('Change')), DataColumn(label: Text('Spent')),
+                          DataColumn(label: Text('Time')),
+                        ],
+                        rows: <DataRow>[
+                          for (final p in purchases!)
+                            DataRow(cells: [
+                              DataCell(Text(p.productName)),
+                              DataCell(Text(p.updateType)),
+                              DataCell(Text(p.oldValue.toStringAsFixed(0))),
+                              DataCell(Text(p.newValue.toStringAsFixed(0))),
+                              DataCell(Text(p.change.toStringAsFixed(0))),
+                              DataCell(Text('\$${p.amountSpent.toStringAsFixed(2)}')),
+                              DataCell(Text(p.time)),
+                            ]),
+                        ],
                       ),
-              ),
+                    )),
               const SizedBox(height: 16),
-
-              // Profit breakdown
-              _section(
-                '📈 Profit Calculation',
-                showProfit,
-                onToggleProfit,
-                Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
-                  _row('Total Revenue (After Discounts)',
-                      '\$${summary!.totalRevenue.toStringAsFixed(2)}'),
-                  _row('Original Revenue (Before Discounts)',
-                      '\$${summary!.totalOriginalRevenue.toStringAsFixed(2)}',
-                      color: Colors.grey),
-                  _row('Total Discounts Given',
-                      '-\$${summary!.totalDiscounts.toStringAsFixed(2)}',
-                      color: Colors.orange),
-                  _row('Less: COGS', '-\$${summary!.totalCOGS.toStringAsFixed(2)}'),
-                  const Divider(),
-                  _row(
-                    '= Gross Profit',
-                    '\$${(summary!.totalRevenue - summary!.totalCOGS).toStringAsFixed(2)}',
-                    bold: true,
-                  ),
-                  _row('Less: Operating Expenses',
-                      '-\$${point.expenditure.toStringAsFixed(2)}'),
-                  const Divider(),
-                  _row(
-                    '= Net Profit',
-                    '\$${(summary!.totalRevenue - summary!.totalCOGS - point.expenditure).toStringAsFixed(2)}',
-                    bold: true,
-                    fontSize: 18,
-                    color: (summary!.totalRevenue - summary!.totalCOGS - point.expenditure) >= 0
-                        ? Colors.green
-                        : Colors.red,
-                  ),
-                ]),
-              ),
+              _section('📈 Profit Calculation', showProfit, onToggleProfit,
+                  Column(crossAxisAlignment: CrossAxisAlignment.start, children: [
+                    _row('Total Revenue (After Discounts)', '\$${summary!.totalRevenue.toStringAsFixed(2)}'),
+                    _row('Original Revenue (Before Discounts)', '\$${summary!.totalOriginalRevenue.toStringAsFixed(2)}', color: Colors.grey),
+                    _row('Total Discounts Given', '-\$${summary!.totalDiscounts.toStringAsFixed(2)}', color: Colors.orange),
+                    _row('Less: COGS', '-\$${summary!.totalCOGS.toStringAsFixed(2)}'),
+                    const Divider(),
+                    _row('= Gross Profit', '\$${(summary!.totalRevenue - summary!.totalCOGS).toStringAsFixed(2)}', bold: true),
+                    _row('Less: Operating Expenses', '-\$${point.expenditure.toStringAsFixed(2)}'),
+                    const Divider(),
+                    _row('= Net Profit', '\$${(summary!.totalRevenue - summary!.totalCOGS - point.expenditure).toStringAsFixed(2)}',
+                        bold: true, fontSize: 18,
+                        color: (summary!.totalRevenue - summary!.totalCOGS - point.expenditure) >= 0 ? Colors.green : Colors.red),
+                  ])),
             ],
           ],
         ),
@@ -1254,10 +1275,8 @@ class _InlineDetailPanel extends StatelessWidget {
           children: [
             Text(title, style: const TextStyle(fontSize: 10, color: Colors.grey)),
             const SizedBox(height: 4),
-            Text(value,
-                style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
-            if (sub != null)
-              Text(sub, style: const TextStyle(fontSize: 10, color: Colors.grey)),
+            Text(value, style: TextStyle(fontSize: 15, fontWeight: FontWeight.bold, color: color)),
+            if (sub != null) Text(sub, style: const TextStyle(fontSize: 10, color: Colors.grey)),
           ],
         ),
       ),
@@ -1271,34 +1290,23 @@ class _InlineDetailPanel extends StatelessWidget {
         InkWell(
           onTap: onToggle,
           child: Row(children: [
-            Expanded(child: Text(title,
-                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
+            Expanded(child: Text(title, style: const TextStyle(fontSize: 16, fontWeight: FontWeight.bold))),
             Icon(expanded ? Icons.keyboard_arrow_up : Icons.keyboard_arrow_down),
           ]),
         ),
-        if (expanded)
-          Padding(padding: const EdgeInsets.only(top: 8), child: child),
+        if (expanded) Padding(padding: const EdgeInsets.only(top: 8), child: child),
       ],
     );
   }
 
-  Widget _row(String label, String value,
-      {Color? color, bool bold = false, double fontSize = 14}) {
+  Widget _row(String label, String value, {Color? color, bool bold = false, double fontSize = 14}) {
     return Padding(
       padding: const EdgeInsets.symmetric(vertical: 4),
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Expanded(
-            child: Text(label,
-                style: TextStyle(
-                    fontWeight: bold ? FontWeight.bold : null, fontSize: fontSize)),
-          ),
-          Text(value,
-              style: TextStyle(
-                  color: color,
-                  fontWeight: bold ? FontWeight.bold : null,
-                  fontSize: fontSize)),
+          Expanded(child: Text(label, style: TextStyle(fontWeight: bold ? FontWeight.bold : null, fontSize: fontSize))),
+          Text(value, style: TextStyle(color: color, fontWeight: bold ? FontWeight.bold : null, fontSize: fontSize)),
         ],
       ),
     );

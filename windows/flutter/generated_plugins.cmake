@@ -6,6 +6,7 @@ list(APPEND FLUTTER_PLUGIN_LIST
   charset_converter
   connectivity_plus
   file_selector_windows
+  firebase_core
   flutter_inappwebview_windows
   permission_handler_windows
   speech_to_text_windows
