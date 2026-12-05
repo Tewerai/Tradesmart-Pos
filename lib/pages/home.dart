@@ -24,8 +24,9 @@ import 'invoice.dart';
 import '../fiscal_day_page.dart';
 import 'login.dart';
 import 'analytics_page.dart';
+import 'debtors_page.dart'; // <--- ADDED: Import the new Debtors page
 
-// Model classes
+// Model classes (Kept as you had them for homepage stats)
 class Order {
   final List<Product> products;
   final double total;
@@ -127,12 +128,10 @@ class MyApp extends StatelessWidget {
 
 class HomePage extends StatefulWidget {
   @override
-  // ignore: library_private_types_in_public_api
   _HomePageState createState() => _HomePageState();
 }
 
 class _HomePageState extends State<HomePage> {
-  // Guards so the "permission denied" dialogs don't re-appear every rebuild
   static bool _permissionSettingsDialogShown = false;
   static bool _permissionSnackShown = false;
 
@@ -154,31 +153,21 @@ class _HomePageState extends State<HomePage> {
     _checkHamburgerSetting();
     _loadZimraStatus();
 
-    // Ask for every runtime permission once the first frame is rendered
     WidgetsBinding.instance.addPostFrameCallback((_) {
       _requestAllPermissions();
     });
   }
 
-  // ==========================================================================
-  // ALL PERMISSIONS
-  // ==========================================================================
   Future<void> _requestAllPermissions() async {
-    // Give the first frame a moment to settle before throwing dialogs at the user
     await Future.delayed(const Duration(milliseconds: 400));
     if (!mounted) return;
 
     final permissions = <Permission>[
-      // Voice commands
       Permission.microphone,
-      // Receipt scanning
       Permission.camera,
-      // Local notifications (Android 13+)
       Permission.notification,
-      // Bluetooth thermal printers / scanners
       Permission.bluetoothScan,
       Permission.bluetoothConnect,
-      // Required for Bluetooth discovery on older Android (6-11)
       Permission.locationWhenInUse,
     ];
 
@@ -205,7 +194,6 @@ class _HomePageState extends State<HomePage> {
       }
     });
 
-    // --- Permanently denied: offer to open settings (once per session) ---
     if (permanentlyDenied.isNotEmpty && !_permissionSettingsDialogShown) {
       _permissionSettingsDialogShown = true;
       final open = await showDialog<bool>(
@@ -243,9 +231,7 @@ class _HomePageState extends State<HomePage> {
       if (open == true) {
         await openAppSettings();
       }
-    }
-    // --- Simply denied: one informational snackbar (once per session) ---
-    else if (denied.isNotEmpty && !_permissionSnackShown) {
+    } else if (denied.isNotEmpty && !_permissionSnackShown) {
       _permissionSnackShown = true;
       _snack(
         'Some permissions were denied. '
@@ -278,9 +264,6 @@ class _HomePageState extends State<HomePage> {
     ));
   }
 
-  // ==========================================================================
-  // Rest of the existing home page logic — unchanged
-  // ==========================================================================
   Future<void> _loadCurrencySymbol() async {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
@@ -503,6 +486,12 @@ class _HomePageState extends State<HomePage> {
               Icons.shopping_basket, 'Products', ProductListPage()),
           _buildDrawerItem(
               Icons.group, 'Customers', const CustomerListPage()),
+          
+          // --- ADDED: Manage Debtors Drawer Item ---
+          _buildDrawerItem(
+              Icons.people_alt, 'Manage Debtors', const DebtorsPage()),
+          // -----------------------------------------
+
           _buildDrawerItem(
               Icons.cloud_upload, 'Upload Sales', ViewHistoryPage()),
           _buildDrawerItem(Icons.money_off, 'Expenses', ExpensePage()),
@@ -617,6 +606,15 @@ class _HomePageState extends State<HomePage> {
         'page': ProductListPage()
       },
       {'icon': Icons.group, 'label': 'Customers', 'page': const CustomerListPage()},
+      
+      // --- ADDED: Manage Debtors Grid Button ---
+      {
+        'icon': Icons.people_alt,
+        'label': 'Debtors',
+        'page': const DebtorsPage(),
+      },
+      // -----------------------------------------
+
       {'icon': Icons.money_off, 'label': 'Expenses', 'page': ExpensePage()},
       {
         'icon': Icons.cloud_upload,
