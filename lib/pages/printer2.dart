@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
-import 'package:blue_thermal_printer/blue_thermal_printer.dart'
-    as blue_thermal_printer;
+import 'package:blue_thermal_printer/blue_thermal_printer.dart' as blue_thermal_printer;
 import 'widgets/historyOrder.dart';
 import 'sell_page.dart';
 import 'package:flutter/material.dart';
@@ -14,7 +13,6 @@ import 'dart:typed_data';
 import 'package:image/image.dart' as img;
 
 class PrinterPage extends StatefulWidget {
-  // ADDED: Accept the order directly
   final Order? order;
   const PrinterPage({Key? key, this.order}) : super(key: key);
 
@@ -24,8 +22,7 @@ class PrinterPage extends StatefulWidget {
 
 class _PrinterPageState extends State<PrinterPage> {
   final TextEditingController _textController = TextEditingController();
-  blue_thermal_printer.BlueThermalPrinter bluetooth =
-      blue_thermal_printer.BlueThermalPrinter.instance;
+  blue_thermal_printer.BlueThermalPrinter bluetooth = blue_thermal_printer.BlueThermalPrinter.instance;
   late String customerName = '';
 
   List<blue_thermal_printer.BluetoothDevice> _devices = [];
@@ -64,7 +61,6 @@ class _PrinterPageState extends State<PrinterPage> {
     super.dispose();
   }
 
-  // ADDED: Helper to get the order (either passed in or from local storage)
   Future<Order?> _getCurrentOrder() async {
     if (widget.order != null) {
       return widget.order;
@@ -124,15 +120,12 @@ class _PrinterPageState extends State<PrinterPage> {
       final prefs = await SharedPreferences.getInstance();
       int printerCount = prefs.getInt('printerCount') ?? 0;
 
-      if (printerCount == 0) {
-        return;
-      }
+      if (printerCount == 0) return;
 
       await _refreshBondedDevices();
 
       for (int i = 0; i < printerCount; i++) {
         String? printerAddress = prefs.getString('printerAddress$i');
-
         if (printerAddress != null) {
           for (blue_thermal_printer.BluetoothDevice device in _devices) {
             if (device.address == printerAddress) {
@@ -230,7 +223,7 @@ class _PrinterPageState extends State<PrinterPage> {
       }
 
       final prefs = await SharedPreferences.getInstance();
-      final lastOrder = await _getCurrentOrder(); // USE THE NEW HELPER
+      final lastOrder = await _getCurrentOrder();
 
       if (lastOrder == null) {
         showToast('**No orders to print**');
@@ -262,7 +255,6 @@ class _PrinterPageState extends State<PrinterPage> {
 
       final profile = await CapabilityProfile.load();
       final generator = Generator(PaperSize.mm58, profile);
-
       List<int> bytes = [];
 
       final img.Image? logoImage = await _loadLogoImage();
@@ -282,7 +274,6 @@ class _PrinterPageState extends State<PrinterPage> {
           styles: PosStyles(align: PosAlign.center, bold: true), linesAfter: 1);
 
       bytes += generator.hr();
-
       bytes += _addWrappedCustomerNameRow(generator, customerName);
 
       if (customerTel.isNotEmpty) {
@@ -392,15 +383,48 @@ class _PrinterPageState extends State<PrinterPage> {
 
       bytes += generator.hr(ch: '=', linesAfter: 1);
 
-      bytes += generator.row([
-        PosColumn(text: 'Cash', width: 8, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
-        PosColumn(text: '$currencySymbol${(lastOrder.total + truncatedChange).toStringAsFixed(2)}', width: 4, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
-      ]);
+      // --- NEW: CREDIT VS CASH LOGIC ---
+      if (lastOrder.paymentMethod?.toLowerCase() == 'credit') {
+        bytes += generator.text("PAYMENT METHOD: CREDIT",
+            styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
+        bytes += generator.feed(1);
+        
+        bytes += generator.row([
+          PosColumn(text: 'Debtor', width: 6, styles: PosStyles(bold: true)),
+          PosColumn(text: lastOrder.debtorName ?? 'N/A', width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
+        ]);
+        
+        if (lastOrder.debtorPhone != null && lastOrder.debtorPhone!.isNotEmpty) {
+          bytes += generator.row([
+            PosColumn(text: 'Phone', width: 6, styles: PosStyles(bold: true)),
+            PosColumn(text: lastOrder.debtorPhone!, width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
+          ]);
+        }
+        
+        if (lastOrder.expectedDate != null && lastOrder.expectedDate!.isNotEmpty) {
+          bytes += generator.row([
+            PosColumn(text: 'Due Date', width: 6, styles: PosStyles(bold: true)),
+            PosColumn(text: lastOrder.expectedDate!, width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
+          ]);
+        }
+        
+        bytes += generator.feed(1);
+        bytes += generator.row([
+          PosColumn(text: 'AMOUNT DUE', width: 6, styles: PosStyles(height: PosTextSize.size2, width: PosTextSize.size2, bold: true)),
+          PosColumn(text: '$currencySymbol${lastOrder.total.toStringAsFixed(2)}', width: 6, styles: PosStyles(align: PosAlign.right, height: PosTextSize.size2, width: PosTextSize.size2, bold: true)),
+        ]);
+      } else {
+        bytes += generator.row([
+          PosColumn(text: 'Cash', width: 8, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
+          PosColumn(text: '$currencySymbol${(lastOrder.total + truncatedChange).toStringAsFixed(2)}', width: 4, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
+        ]);
 
-      bytes += generator.row([
-        PosColumn(text: 'Change', width: 8, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
-        PosColumn(text: '$currencySymbol$roundedDownChangeString', width: 4, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
-      ]);
+        bytes += generator.row([
+          PosColumn(text: 'Change', width: 8, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
+          PosColumn(text: '$currencySymbol$roundedDownChangeString', width: 4, styles: PosStyles(align: PosAlign.right, width: PosTextSize.size2, bold: true)),
+        ]);
+      }
+      // ---------------------------------
 
       bytes += generator.feed(2);
       bytes += generator.text('Thank you!',
@@ -579,7 +603,7 @@ class _PrinterPageState extends State<PrinterPage> {
   void _showReceiptPreview() async {
     try {
       final prefs = await SharedPreferences.getInstance();
-      final lastOrder = await _getCurrentOrder(); // USE THE NEW HELPER
+      final lastOrder = await _getCurrentOrder();
 
       if (lastOrder == null) {
         showToast('No orders to preview');
@@ -765,8 +789,25 @@ class _PrinterPageState extends State<PrinterPage> {
     
     content.writeln('TOTAL: ${" " * 10}$currencySymbol${lastOrder.total.toStringAsFixed(2)}');
     content.writeln('=' * 32);
-    content.writeln('Cash: ${" " * 10}$currencySymbol${(lastOrder.total + truncatedChange).toStringAsFixed(2)}');
-    content.writeln('Change: ${" " * 8}$currencySymbol$roundedDownChangeString');
+    
+    // --- NEW: CREDIT VS CASH PREVIEW LOGIC ---
+    if (lastOrder.paymentMethod?.toLowerCase() == 'credit') {
+      content.writeln('PAYMENT METHOD: CREDIT');
+      content.writeln('Debtor: ${lastOrder.debtorName ?? "N/A"}');
+      if (lastOrder.debtorPhone != null && lastOrder.debtorPhone!.isNotEmpty) {
+        content.writeln('Phone: ${lastOrder.debtorPhone}');
+      }
+      if (lastOrder.expectedDate != null && lastOrder.expectedDate!.isNotEmpty) {
+        content.writeln('Due Date: ${lastOrder.expectedDate}');
+      }
+      content.writeln('');
+      content.writeln('AMOUNT DUE: ${" " * 6}$currencySymbol${lastOrder.total.toStringAsFixed(2)}');
+    } else {
+      content.writeln('Cash: ${" " * 10}$currencySymbol${(lastOrder.total + truncatedChange).toStringAsFixed(2)}');
+      content.writeln('Change: ${" " * 8}$currencySymbol$roundedDownChangeString');
+    }
+    // -----------------------------------------
+    
     content.writeln();
     content.writeln('Thank you!');
     content.writeln(formatter.format(DateTime.now()));
