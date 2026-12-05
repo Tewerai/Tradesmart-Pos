@@ -27,10 +27,10 @@ class Product {
   factory Product.fromJson(Map<String, dynamic> json) => Product(
         name: json['name'],
         code: json['code'],
-        price: json['price'].toDouble(),
-        quantity: json['quantity'],
-        discountAmount: json['discountAmount']?.toDouble(),
-        discountPercentage: json['discountPercentage']?.toDouble(),
+        price: (json['price'] as num).toDouble(),
+        quantity: (json['quantity'] as num).toDouble(),
+        discountAmount: json['discountAmount'] != null ? (json['discountAmount'] as num).toDouble() : null,
+        discountPercentage: json['discountPercentage'] != null ? (json['discountPercentage'] as num).toDouble() : null,
       );
   
   // Calculate discounted price for this product
@@ -62,6 +62,15 @@ class Order {
   double? discountAmount;
   double? originalTotal;
 
+  // --- NEW CREDITOR FIELDS ---
+  final String paymentMethod;
+  final String? debtorName;
+  final String? debtorPhone;
+  final String? debtorAddress;
+  final String? debtorEmail;
+  final String? expectedDate;
+  final String? notes;
+
   Order({
     required this.orderNumber,
     required this.products,
@@ -74,6 +83,13 @@ class Order {
     this.appliedDiscount,
     this.discountAmount,
     this.originalTotal,
+    this.paymentMethod = 'cash', // Default to cash
+    this.debtorName,
+    this.debtorPhone,
+    this.debtorAddress,
+    this.debtorEmail,
+    this.expectedDate,
+    this.notes,
   });
 
   Map<String, dynamic> toJson() => {
@@ -91,23 +107,39 @@ class Order {
             (p.discountPercentage != null && p.discountPercentage! > 0))),
         'discount': _calculateDiscountAmount(),
         'original_total': _calculateOriginalTotal(),
+        // --- NEW CREDITOR FIELDS IN JSON ---
+        'paymentMethod': paymentMethod,
+        'debtorName': debtorName,
+        'debtorPhone': debtorPhone,
+        'debtorAddress': debtorAddress,
+        'debtorEmail': debtorEmail,
+        'expectedDate': expectedDate,
+        'notes': notes,
       };
 
   factory Order.fromJson(Map<String, dynamic> json) => Order(
         orderNumber: json['orderNumber'],
         products: List<Product>.from(
             json['products'].map((product) => Product.fromJson(product))),
-        total: json['total'].toDouble(),
+        total: (json['total'] as num).toDouble(),
         timestamp: DateTime.parse(json['timestamp']),
-        customerName: json['customerName'],
-        cashierName: json['cashierName'],
+        customerName: json['customerName'] ?? '',
+        cashierName: json['cashierName'] ?? '',
         isRefunded: json['isRefunded'] ?? false,
-        refundAmount: json['refundAmount']?.toDouble() ?? 0.0,
+        refundAmount: json['refundAmount'] != null ? (json['refundAmount'] as num).toDouble() : 0.0,
         appliedDiscount: json['appliedDiscount'] != null 
             ? Discount.fromJson(json['appliedDiscount']) 
             : null,
-        discountAmount: json['discount']?.toDouble(),
-        originalTotal: json['original_total']?.toDouble(),
+        discountAmount: json['discount'] != null ? (json['discount'] as num).toDouble() : null,
+        originalTotal: json['original_total'] != null ? (json['original_total'] as num).toDouble() : null,
+        // --- PARSE NEW CREDITOR FIELDS ---
+        paymentMethod: json['paymentMethod'] ?? 'cash',
+        debtorName: json['debtorName'],
+        debtorPhone: json['debtorPhone'],
+        debtorAddress: json['debtorAddress'],
+        debtorEmail: json['debtorEmail'],
+        expectedDate: json['expectedDate'],
+        notes: json['notes'],
       );
   
   double _calculateDiscountAmount() {
@@ -129,7 +161,9 @@ class Order {
     }
     return total;
   }
-}/* DISCOUNT PART*/
+}
+
+/* DISCOUNT PART*/
 class Discount {
   final double value;
   final DiscountType type;
@@ -142,7 +176,7 @@ class Discount {
       };
 
   factory Discount.fromJson(Map<String, dynamic> json) => Discount(
-        value: json['value'],
+        value: (json['value'] as num).toDouble(),
         type: DiscountType.values[json['type']], // Retrieve enum from index
       );
 }
@@ -152,4 +186,3 @@ enum DiscountType {
   Percentage,
   Price,
 }
-

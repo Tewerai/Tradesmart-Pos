@@ -540,11 +540,11 @@ class _SellingPageState extends State<SellingPage> {
           ],
         ),
         actions: [
-          IconButton(
+          /*IconButton(
             icon: const Icon(Icons.credit_card),
             onPressed: _showCreditsList,
             tooltip: 'Credit Records',
-          ),
+          ),*/
           IconButton(
             icon: const Icon(Icons.settings),
             onPressed: () {
@@ -2127,6 +2127,13 @@ class _SellingPageState extends State<SellingPage> {
         customerName: debtorName,
         cashierName: cashierName,
         appliedDiscount: appliedDiscount,
+        paymentMethod: 'credit', 
+        debtorName: debtorName,
+        debtorPhone: debtorPhone,
+        debtorAddress: debtorAddress,
+        debtorEmail: debtorEmail,
+        expectedDate: expectedDate.toIso8601String().split('T')[0], // YYYY-MM-DD
+        notes: notes,
       );
       final orderJson = jsonEncode(order.toJson());
 
