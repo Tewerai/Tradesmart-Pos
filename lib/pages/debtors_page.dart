@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:shared_preferences/shared_preferences.dart';
 import 'package:intl/intl.dart';
 import 'widgets/credit_model.dart'; // Ensure this points to your updated CreditRecord model
+import 'package:http/http.dart' as http; // <--- ADDED THIS LINE
 
 class DebtorsPage extends StatefulWidget {
   const DebtorsPage({Key? key}) : super(key: key);
@@ -136,7 +137,7 @@ class _DebtorsPageState extends State<DebtorsPage> {
                     controller: notesController,
                     maxLines: 2,
                     decoration: const InputDecoration(
-                      labelText: 'Notes (e.g., Cash, Bank Transfer, Partial)',
+                      labelText: 'Notes (e.g., Cash, Bank Transfer)',
                       border: OutlineInputBorder(),
                     ),
                   ),
@@ -150,10 +151,11 @@ class _DebtorsPageState extends State<DebtorsPage> {
               onPressed: () async {
                 if (formKey.currentState?.validate() ?? false) {
                   final paymentAmount = double.parse(amountController.text);
+                  
+                  // 1. Update Local State First (Instant UI feedback)
                   final newAmountPaid = credit.amountPaid + paymentAmount;
                   final isNowSettled = newAmountPaid >= credit.totalAmount;
 
-                  // Update the credit record
                   final updatedCredit = CreditRecord(
                     id: credit.id,
                     orderNumber: credit.orderNumber,
@@ -179,18 +181,23 @@ class _DebtorsPageState extends State<DebtorsPage> {
                     products: credit.products,
                   );
 
-                  // Update the main list
                   final index = _allCredits.indexWhere((c) => c.id == credit.id);
-                  if (index != -1) {
-                    _allCredits[index] = updatedCredit;
-                  }
-
+                  if (index != -1) _allCredits[index] = updatedCredit;
                   await _saveCredits();
-                  Navigator.pop(context);
+                  
+                  Navigator.pop(context); // Close dialog immediately
+
+                  // 2. Sync to Database in the background
+                  _syncPaymentToServer(
+                    orderNumber: credit.orderNumber,
+                    amount: paymentAmount,
+                    date: DateFormat('yyyy-MM-dd').format(selectedDate),
+                    notes: notesController.text.trim(),
+                  );
                   
                   ScaffoldMessenger.of(context).showSnackBar(
                     SnackBar(
-                      content: Text('Payment of $currencySymbol${paymentAmount.toStringAsFixed(2)} recorded successfully!'),
+                      content: Text('Payment of $currencySymbol${paymentAmount.toStringAsFixed(2)} recorded!'),
                       backgroundColor: Colors.green,
                     ),
                   );
@@ -204,6 +211,42 @@ class _DebtorsPageState extends State<DebtorsPage> {
     );
   }
 
+  // Add this new method to handle the HTTP request
+  Future<void> _syncPaymentToServer({
+    required String orderNumber,
+    required double amount,
+    required String date,
+    required String notes,
+  }) async {
+    final prefs = await SharedPreferences.getInstance();
+    final shopId = prefs.getString('username');
+    if (shopId == null) return;
+
+    try {
+      final response = await http.post(
+        Uri.parse('https://blueichor.org/update_payment.php'), // Update URL if needed
+        headers: {"Content-Type": "application/json"},
+        body: jsonEncode({
+          'shopid': shopId,
+          'order_number': orderNumber,
+          'amount': amount,
+          'date': date,
+          'notes': notes,
+        }),
+      ).timeout(const Duration(seconds: 15));
+
+      if (response.statusCode == 200) {
+        final data = jsonDecode(response.body);
+        if (data['success'] != true) {
+          print('Server sync failed: ${data['message']}');
+          // Optional: Show a snackbar here to warn the user it didn't sync
+        }
+      }
+    } catch (e) {
+      print('Network error syncing payment: $e');
+      // It's saved locally, so it will sync next time they open the app or you can add a retry queue
+    }
+  }
   @override
   Widget build(BuildContext context) {
     return Scaffold(
