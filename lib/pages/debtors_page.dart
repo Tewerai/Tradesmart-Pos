@@ -27,26 +27,38 @@ class _DebtorsPageState extends State<DebtorsPage> {
 
   Future<void> _loadCredits() async {
     setState(() => _isLoading = true);
-    final prefs = await SharedPreferences.getInstance();
-    currencySymbol = prefs.getString('currencySymbol') ?? '\$';
-    
-    final List<String> creditsJson = prefs.getStringList('credits') ?? [];
-    final List<CreditRecord> loadedCredits = creditsJson
-        .map((jsonStr) => CreditRecord.fromJson(jsonDecode(jsonStr)))
-        .toList();
+    try {
+      final prefs = await SharedPreferences.getInstance();
+      currencySymbol = prefs.getString('currencySymbol') ?? '\$';
+      
+      final List<String> creditsJson = prefs.getStringList('credits') ?? [];
+      final List<CreditRecord> loadedCredits = [];
+      
+      for (final jsonStr in creditsJson) {
+        try {
+          final decoded = jsonDecode(jsonStr);
+          loadedCredits.add(CreditRecord.fromJson(decoded));
+        } catch (e) {
+          print('⚠️ Skipping invalid credit record: $e');
+        }
+      }
 
-    // Sort: Overdue first, then by expected date, then settled at the bottom
-    loadedCredits.sort((a, b) {
-      if (a.isSettled && !b.isSettled) return 1;
-      if (!a.isSettled && b.isSettled) return -1;
-      return a.expectedDate.compareTo(b.expectedDate);
-    });
+      // Sort: Overdue first, then by expected date, then settled at the bottom
+      loadedCredits.sort((a, b) {
+        if (a.isSettled && !b.isSettled) return 1;
+        if (!a.isSettled && b.isSettled) return -1;
+        return a.expectedDate.compareTo(b.expectedDate);
+      });
 
-    setState(() {
-      _allCredits = loadedCredits;
-      _filteredCredits = loadedCredits;
-      _isLoading = false;
-    });
+      setState(() {
+        _allCredits = loadedCredits;
+        _filteredCredits = loadedCredits;
+        _isLoading = false;
+      });
+    } catch (e) {
+      print('❌ Fatal error loading credits: $e');
+      setState(() => _isLoading = false);
+    }
   }
 
   void _filterCredits(String query) {

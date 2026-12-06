@@ -14,8 +14,8 @@ class PaymentRecord {
       };
 
   factory PaymentRecord.fromJson(Map<String, dynamic> json) => PaymentRecord(
-        amount: (json['amount'] as num).toDouble(),
-        date: DateTime.parse(json['date']),
+        amount: (json['amount'] as num?)?.toDouble() ?? 0.0,
+        date: json['date'] != null ? DateTime.parse(json['date']) : DateTime.now(),
         notes: json['notes'] ?? '',
       );
 }
@@ -75,24 +75,30 @@ class CreditRecord {
         'products': products,
       };
 
-  factory CreditRecord.fromJson(Map<String, dynamic> json) => CreditRecord(
-        id: json['id'],
-        orderNumber: json['orderNumber'],
-        debtorName: json['debtorName'],
-        debtorPhone: json['debtorPhone'],
-        debtorAddress: json['debtorAddress'],
-        debtorEmail: json['debtorEmail'],
-        totalAmount: (json['totalAmount'] as num).toDouble(),
-        amountPaid: (json['amountPaid'] as num?)?.toDouble() ?? 0.0,
-        expectedDate: DateTime.parse(json['expectedDate']),
-        createdAt: DateTime.parse(json['createdAt']),
-        isSettled: json['isSettled'] ?? false,
-        paymentHistory: (json['paymentHistory'] as List<dynamic>?)
-                ?.map((p) => PaymentRecord.fromJson(p))
-                .toList() ??
-            [],
-        notes: json['notes'],
-        cashierName: json['cashierName'],
-        products: (json['products'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [],
-      );
+  factory CreditRecord.fromJson(Map<String, dynamic> json) {
+    // BACKWARD COMPATIBILITY: Check for 'totalAmount' first, fall back to 'amount'
+    final double parsedTotalAmount = (json['totalAmount'] ?? json['amount'] ?? 0.0).toDouble();
+    final double parsedAmountPaid = (json['amountPaid'] ?? 0.0).toDouble();
+
+    return CreditRecord(
+      id: json['id'] ?? 'unknown_id',
+      orderNumber: json['orderNumber'] ?? '',
+      debtorName: json['debtorName'] ?? 'Unknown',
+      debtorPhone: json['debtorPhone'] ?? '',
+      debtorAddress: json['debtorAddress'] ?? '',
+      debtorEmail: json['debtorEmail'],
+      totalAmount: parsedTotalAmount,
+      amountPaid: parsedAmountPaid,
+      expectedDate: json['expectedDate'] != null ? DateTime.parse(json['expectedDate']) : DateTime.now(),
+      createdAt: json['createdAt'] != null ? DateTime.parse(json['createdAt']) : DateTime.now(),
+      isSettled: json['isSettled'] ?? (parsedAmountPaid >= parsedTotalAmount),
+      paymentHistory: (json['paymentHistory'] as List<dynamic>?)
+              ?.map((p) => PaymentRecord.fromJson(p))
+              .toList() ??
+          [],
+      notes: json['notes'],
+      cashierName: json['cashierName'],
+      products: (json['products'] as List<dynamic>?)?.cast<Map<String, dynamic>>() ?? [],
+    );
+  }
 }
