@@ -16,7 +16,7 @@ class _FiscalDayPageState extends State<FiscalDayPage> {
   // ---- Config ----
   static const String fiscalServiceUrl =
       'https://zimra-fiscalisation.blueichor.org';
-  static const String sharedSecret = '16b98824b46b9ff18661dcdb1cad8';
+  static const String sharedSecret = '0fe396bee09775149211e344ac220cc61395c740855aab94';
 
   bool zimraEnabled = false;
   bool isLoading = false;
