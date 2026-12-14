@@ -125,6 +125,7 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
   bool isLoading = false;
   bool isDownloading = false;
   bool zimraEnabled = false;
+  bool zimraAllowed = false;
   BlueThermalPrinter bluetooth = BlueThermalPrinter.instance;
   List<BluetoothDevice> _devices = [];
   BluetoothDevice? _device;
@@ -176,6 +177,7 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
     final prefs = await SharedPreferences.getInstance();
     setState(() {
       zimraEnabled = prefs.getBool('zimraEnabled') ?? false;
+      zimraAllowed = prefs.getBool('fiscalize') ?? false;
     });
   }
 
@@ -778,7 +780,8 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
     }
 
     bool zimraEnabled = prefs.getBool('zimraEnabled') ?? false;
-    String uploadUrl = zimraEnabled
+    bool iszimraAllowed = prefs.getBool('fiscalize') ?? false;
+    String uploadUrl = (zimraEnabled && iszimraAllowed)
         ? "https://blueichor.org/fiscalize.php"
         : "https://blueichor.org/uploadOffline3.php";
 
@@ -848,7 +851,7 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
             discountedOrderCount = 0;
           });
 
-          String message = zimraEnabled
+          String message = zimraEnabled && iszimraAllowed
               ? "Upload successful! ${ordersData.length} orders sent to ZIMRA."
               : "Upload successful! ${ordersData.length} orders saved to database.";
 
@@ -1145,17 +1148,17 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
             child: Row(
               children: [
                 Icon(
-                  zimraEnabled ? Icons.check_circle : Icons.cancel,
-                  color: zimraEnabled ? Colors.green : Colors.grey,
+                  zimraEnabled && zimraAllowed ? Icons.check_circle : Icons.cancel,
+                  color: zimraEnabled && zimraAllowed? Colors.green : Colors.grey,
                   size: 20,
                 ),
                 SizedBox(width: 4),
                 Text(
-                  zimraEnabled ? 'ZIMRA' : 'POS',
+                  zimraEnabled && zimraAllowed ? 'ZIMRA' : 'POS',
                   style: TextStyle(
                     fontSize: 12,
                     fontWeight: FontWeight.w500,
-                    color: zimraEnabled ? Colors.green : Colors.grey[600],
+                    color: zimraEnabled && zimraAllowed ? Colors.green : Colors.grey[600],
                   ),
                 ),
               ],
@@ -1185,10 +1188,10 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
             child: Container(
               padding: EdgeInsets.symmetric(vertical: 4, horizontal: 12),
               decoration: BoxDecoration(
-                color: zimraEnabled ? Colors.green[50] : Colors.grey[100],
+                color: zimraEnabled && zimraAllowed ? Colors.green[50] : Colors.grey[100],
                 borderRadius: BorderRadius.circular(8),
                 border: Border.all(
-                  color: zimraEnabled ? Colors.green : Colors.grey[300]!,
+                  color: zimraEnabled && zimraAllowed ? Colors.green : Colors.grey[300]!,
                   width: 1,
                 ),
               ),
@@ -1196,19 +1199,19 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
                 mainAxisAlignment: MainAxisAlignment.center,
                 children: [
                   Icon(
-                    zimraEnabled ? Icons.check_circle : Icons.cancel,
-                    color: zimraEnabled ? Colors.green : Colors.grey[600],
+                    zimraEnabled && zimraAllowed ? Icons.check_circle : Icons.cancel,
+                    color: zimraEnabled && zimraAllowed ? Colors.green : Colors.grey[600],
                     size: 16,
                   ),
                   SizedBox(width: 8),
                   Text(
-                    zimraEnabled
+                    zimraEnabled && zimraAllowed
                         ? 'ZIMRA Integration: ON - Receipts will be fiscalized'
                         : 'ZIMRA Integration: OFF - Receipts will be saved to database only',
                     style: TextStyle(
                       fontSize: 12,
                       fontWeight: FontWeight.w500,
-                      color: zimraEnabled ? Colors.green[700] : Colors.grey[600],
+                      color: zimraEnabled && zimraAllowed ? Colors.green[700] : Colors.grey[600],
                     ),
                   ),
                 ],
@@ -1294,7 +1297,7 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
               borderRadius: BorderRadius.circular(20),
             ),
             child: Text(
-              zimraEnabled ? 'Uploading to ZIMRA' : 'Uploading to Database',
+              zimraEnabled && zimraAllowed ? 'Uploading to ZIMRA' : 'Uploading to Database',
               style: TextStyle(
                 color: Colors.white,
                 fontSize: 12,
@@ -1308,9 +1311,9 @@ class _ViewHistoryPageState extends State<ViewHistoryPage> {
                 : () async {
                     await uploadSalesOnline(context);
                   },
-            tooltip: zimraEnabled ? 'Upload Sales to ZIMRA' : 'Upload Sales Online',
+            tooltip: zimraEnabled && zimraAllowed ? 'Upload Sales to ZIMRA' : 'Upload Sales Online',
             heroTag: 'upload',
-            backgroundColor: zimraEnabled ? Colors.green : Colors.blue,
+            backgroundColor: zimraEnabled && zimraAllowed ? Colors.green : Colors.blue,
             child: isLoading
                 ? CircularProgressIndicator(
                     valueColor: AlwaysStoppedAnimation<Color>(Colors.white),

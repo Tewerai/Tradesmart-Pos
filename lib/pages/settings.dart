@@ -28,6 +28,7 @@ class _SettingsPageState extends State<SettingsPage> {
   bool _addPasswordForUploadStock = false;
   bool _addPasswordForUpdateStock = false;
   bool _addPasswordForFinance = false;
+  bool _fiscalize = false;
   bool _useHamburgerDisplay = false;
   
   String _selectedCurrencySymbol = '';
@@ -239,6 +240,7 @@ class _SettingsPageState extends State<SettingsPage> {
       _addPasswordForUploadStock = prefs.getBool('addPasswordForUploadStock') ?? _addPasswordForUploadStock;
       _addPasswordForUpdateStock = prefs.getBool('addPasswordForUpdateStock') ?? _addPasswordForUpdateStock;
       _addPasswordForFinance = prefs.getBool('addPasswordForFinance') ?? _addPasswordForFinance;
+      _fiscalize = prefs.getBool('fiscalize') ?? _fiscalize;
       _useHamburgerDisplay = prefs.getBool('useHamburgerDisplay') ?? false;
       
       _selectedCurrencySymbol = prefs.getString('currencySymbol') ?? '';
@@ -263,6 +265,7 @@ class _SettingsPageState extends State<SettingsPage> {
     await prefs.setBool('addPasswordForUploadStock', _addPasswordForUploadStock);
     await prefs.setBool('addPasswordForUpdateStock', _addPasswordForUpdateStock);
     await prefs.setBool('addPasswordForFinance', _addPasswordForFinance);
+    await prefs.setBool('fiscalize', _fiscalize);
     await prefs.setBool('useHamburgerDisplay', _useHamburgerDisplay);
     
     await prefs.setString('currencySymbol', _currencyController.text);
@@ -509,6 +512,19 @@ class _SettingsPageState extends State<SettingsPage> {
                           await _showPasswordDialog((isCorrect) {
                             if (isCorrect) {
                               setState(() { _addPasswordForFinance = !_addPasswordForFinance; _saveSettings(); });
+                            }
+                          });
+                        }
+                      },
+                    ),
+                    CheckboxListTile(
+                      title: const Text('Enable Zimra'),
+                      value: _fiscalize,
+                      onChanged: (value) async {
+                        if (value != _fiscalize) {
+                          await _showPasswordDialog((isCorrect) {
+                            if (isCorrect) {
+                              setState(() { _fiscalize = !_fiscalize; _saveSettings(); });
                             }
                           });
                         }
