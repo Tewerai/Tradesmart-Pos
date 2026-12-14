@@ -2731,9 +2731,10 @@ class _SellingPageState extends State<SellingPage> {
     
     // 1. Check ZIMRA status
     final bool zimraEnabled = prefs.getBool('zimraEnabled') ?? false;
+    final bool zimraAllowed = prefs.getBool('fiscalize') ?? false;
     
     // 2. Route correctly
-    final String uploadUrl = zimraEnabled 
+    final String uploadUrl = (zimraEnabled && zimraAllowed)
         ? "https://blueichor.org/fiscalize.php" 
         : "https://blueichor.org/uploadOffline3.php";
 
