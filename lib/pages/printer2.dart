@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 import 'package:blue_thermal_printer/blue_thermal_printer.dart' as blue_thermal_printer;
@@ -29,6 +30,8 @@ class _PrinterPageState extends State<PrinterPage> {
   blue_thermal_printer.BluetoothDevice? _device;
   bool _connected = false;
   bool _pressed = false;
+  StreamSubscription<int?>? _stateSub;
+  Future<bool>? _connecting; // the connection attempt in progress, if any
   List<dynamic> measures = [];
   bool saveMultiplePrinters = false;
   int printerCount = 0;
@@ -55,9 +58,8 @@ class _PrinterPageState extends State<PrinterPage> {
     _customerSurnameController.dispose();
     _customerEmailController.dispose();
     _customerTelController.dispose();
-    if (_connected) {
-      bluetooth.disconnect();
-    }
+    _stateSub?.cancel();
+    bluetooth.disconnect().catchError((_) {});
     super.dispose();
   }
 
@@ -77,30 +79,27 @@ class _PrinterPageState extends State<PrinterPage> {
     await _printCurrentTotalOrder();
     await _loadPrinterCount();
 
-    List<blue_thermal_printer.BluetoothDevice> devices = [];
     final SharedPreferences prefs = await SharedPreferences.getInstance();
-
     measures = (jsonDecode(prefs.getString('measure1') ?? '[]') as List<dynamic>).cast<String>();
-    try {
-      devices = await bluetooth.getBondedDevices();
-    } on PlatformException {
-      showToast('Error getting bonded devices');
-    }
 
-    setState(() => _devices = devices);
+    await _refreshBondedDevices();
+    if (!mounted) return;
 
-    bluetooth.onStateChanged().listen((state) {
+    // Listen only once, even when Refresh is pressed again
+    _stateSub ??= bluetooth.onStateChanged().listen((state) {
+      if (!mounted) return;
       setState(() {
         _connected = state == blue_thermal_printer.BlueThermalPrinter.CONNECTED;
         _pressed = false;
       });
     });
 
-    _autoConnectSavedPrinter();
+    await _autoConnectSavedPrinter();
   }
 
   Future<void> loadCurrencySymbol() async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
+    if (!mounted) return;
     setState(() {
       currencySymbol = prefs.getString('currencySymbol') ?? 'R';
     });
@@ -108,8 +107,8 @@ class _PrinterPageState extends State<PrinterPage> {
 
   Future<void> _refreshBondedDevices() async {
     try {
-      _devices = await bluetooth.getBondedDevices();
-      setState(() {});
+      final devices = await bluetooth.getBondedDevices();
+      if (mounted) setState(() => _devices = devices);
     } catch (e) {
       showToast('Error getting bonded devices: $e');
     }
@@ -117,22 +116,21 @@ class _PrinterPageState extends State<PrinterPage> {
 
   Future<void> _autoConnectSavedPrinter() async {
     try {
+      // Already connected (e.g. Refresh was pressed): just update the button
+      if (await bluetooth.isConnected ?? false) {
+        if (mounted) setState(() => _connected = true);
+        return;
+      }
+
       final prefs = await SharedPreferences.getInstance();
-      int printerCount = prefs.getInt('printerCount') ?? 0;
+      final int count = prefs.getInt('printerCount') ?? 0;
 
-      if (printerCount == 0) return;
-
-      await _refreshBondedDevices();
-
-      for (int i = 0; i < printerCount; i++) {
-        String? printerAddress = prefs.getString('printerAddress$i');
-        if (printerAddress != null) {
-          for (blue_thermal_printer.BluetoothDevice device in _devices) {
-            if (device.address == printerAddress) {
-              _device = device;
-              await _connect();
-              break;
-            }
+      for (int i = 0; i < count; i++) {
+        final String? address = prefs.getString('printerAddress$i');
+        for (final device in _devices) {
+          if (device.address == address) {
+            if (mounted) setState(() => _device = device);
+            if (await _connect()) return; // stop at the first success
           }
         }
       }
@@ -141,16 +139,48 @@ class _PrinterPageState extends State<PrinterPage> {
     }
   }
 
-  Future<void> _connect() async {
-    try {
-      if (_device == null) return;
-      bool result = await bluetooth.connect(_device!);
-      if (!result) {
-        showToast('Failed to connect to ${_device!.name}');
-      }
-    } catch (e) {
-      showToast('Error connecting to device: $e');
+  // Calls made while an attempt is running share that attempt
+  Future<bool> _connect() {
+    return _connecting ??= _connectWithRetry().whenComplete(() => _connecting = null);
+  }
+
+  Future<bool> _connectWithRetry() async {
+    final device = _device;
+    if (device == null) {
+      showToast('Select a printer first');
+      return false;
     }
+
+    Object? lastError;
+    for (int attempt = 1; attempt <= 3; attempt++) {
+      try {
+        if (await bluetooth.isConnected ?? false) {
+          if (mounted) setState(() => _connected = true);
+          return true;
+        }
+        await bluetooth.connect(device);
+        await Future.delayed(const Duration(milliseconds: 500));
+        if (mounted) setState(() => _connected = true);
+        return true;
+      } catch (e) {
+        lastError = e;
+        // Clear the half-open socket before trying again
+        try {
+          await bluetooth.disconnect();
+        } catch (_) {}
+        await Future.delayed(Duration(seconds: attempt));
+      }
+    }
+
+    if (mounted) setState(() => _connected = false);
+    showToast('Could not connect. Check the printer is on and nearby.');
+    print('Connect failed: $lastError');
+    return false;
+  }
+
+  Future<bool> _ensureReadyToPrint() async {
+    if (await bluetooth.isConnected ?? false) return true;
+    return _connect();
   }
 
   Future<void> _loadPrinterCount() async {
@@ -169,9 +199,16 @@ class _PrinterPageState extends State<PrinterPage> {
     }
   }
 
-  void _disconnect() async {
-    await bluetooth.disconnect();
-    setState(() => _pressed = true);
+  Future<void> _disconnect() async {
+    try {
+      await bluetooth.disconnect();
+    } catch (_) {} // throws if already disconnected
+    if (mounted) {
+      setState(() {
+        _connected = false;
+        _pressed = false;
+      });
+    }
   }
 
   Future<img.Image?> _loadLogoImage() async {
@@ -217,10 +254,7 @@ class _PrinterPageState extends State<PrinterPage> {
 
   void _tesPrint() async {
     try {
-      if (!_connected) {
-        showToast("**Printer not connected. Please connect first.**");
-        return;
-      }
+      if (!await _ensureReadyToPrint()) return;
 
       final prefs = await SharedPreferences.getInstance();
       final lastOrder = await _getCurrentOrder();
@@ -234,7 +268,7 @@ class _PrinterPageState extends State<PrinterPage> {
       var tel = prefs.getString('tel');
       var address = prefs.getString('address');
       var changeString = prefs.getString('changes') ?? '0';
-      double change = double.parse(changeString);
+      double change = double.tryParse(changeString) ?? 0;
       double truncatedChange = double.parse(change.toStringAsFixed(2));
       String roundedDownChangeString = truncatedChange.toString();
       var discountJson = prefs.getString('discount');
@@ -333,18 +367,18 @@ class _PrinterPageState extends State<PrinterPage> {
       bytes += generator.hr();
 
       bool orderHasDiscount = discount != null || lastOrder.products.any((p) => _productHasDiscount(p));
-      
+
       if (orderHasDiscount) {
         bytes += generator.feed(1);
-        bytes += generator.text("DISCOUNT SUMMARY", 
+        bytes += generator.text("DISCOUNT SUMMARY",
             styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
         bytes += generator.hr(ch: '-');
-        
+
         bytes += generator.row([
           PosColumn(text: 'Original Total', width: 6, styles: PosStyles(bold: true)),
           PosColumn(text: '$currencySymbol${originalTotal.toStringAsFixed(2)}', width: 6, styles: const PosStyles(align: PosAlign.right)),
         ]);
-        
+
         if (discount != null) {
           if (discount.type == DiscountType.Percentage) {
             bytes += generator.row([
@@ -383,31 +417,31 @@ class _PrinterPageState extends State<PrinterPage> {
 
       bytes += generator.hr(ch: '=', linesAfter: 1);
 
-      // --- NEW: CREDIT VS CASH LOGIC ---
+      // --- CREDIT VS CASH LOGIC ---
       if (lastOrder.paymentMethod?.toLowerCase() == 'credit') {
         bytes += generator.text("PAYMENT METHOD: CREDIT",
             styles: const PosStyles(align: PosAlign.center, bold: true, height: PosTextSize.size2));
         bytes += generator.feed(1);
-        
+
         bytes += generator.row([
           PosColumn(text: 'Debtor', width: 6, styles: PosStyles(bold: true)),
           PosColumn(text: lastOrder.debtorName ?? 'N/A', width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
         ]);
-        
+
         if (lastOrder.debtorPhone != null && lastOrder.debtorPhone!.isNotEmpty) {
           bytes += generator.row([
             PosColumn(text: 'Phone', width: 6, styles: PosStyles(bold: true)),
             PosColumn(text: lastOrder.debtorPhone!, width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
           ]);
         }
-        
+
         if (lastOrder.expectedDate != null && lastOrder.expectedDate!.isNotEmpty) {
           bytes += generator.row([
             PosColumn(text: 'Due Date', width: 6, styles: PosStyles(bold: true)),
             PosColumn(text: lastOrder.expectedDate!, width: 6, styles: const PosStyles(align: PosAlign.right, bold: true)),
           ]);
         }
-        
+
         bytes += generator.feed(1);
         bytes += generator.row([
           PosColumn(text: 'AMOUNT DUE', width: 6, styles: PosStyles(height: PosTextSize.size2, width: PosTextSize.size2, bold: true)),
@@ -437,18 +471,18 @@ class _PrinterPageState extends State<PrinterPage> {
           styles: const PosStyles(align: PosAlign.center, bold: true), linesAfter: 2);
 
       if (printQRCode) {
-        String qrJson = prefs.getString('fiscalQr_${lastOrder.orderNumber}') 
+        String qrJson = prefs.getString('fiscalQr_${lastOrder.orderNumber}')
             ?? jsonEncode({"invoice": lastOrder.orderNumber});
 
         bytes += generator.feed(1);
         bytes += generator.qrcode(qrJson, size: QRSize.Size8);
-        bytes += generator.text('Scan to verify', 
+        bytes += generator.text('Scan to verify',
             styles: const PosStyles(align: PosAlign.center, bold: true));
         bytes += generator.feed(2);
       }
 
       bytes += generator.cut();
-      bluetooth.writeBytes(Uint8List.fromList(bytes));
+      await bluetooth.writeBytes(Uint8List.fromList(bytes));
 
       prefs.setString('changes', '');
       prefs.remove('discount');
@@ -462,7 +496,7 @@ class _PrinterPageState extends State<PrinterPage> {
   Future<String> _getCustomerTel(String customerName) async {
     final SharedPreferences prefs = await SharedPreferences.getInstance();
     List<String> customersJson = prefs.getStringList('customers') ?? [];
-    
+
     for (String jsonString in customersJson) {
       Map<String, dynamic> customerData = json.decode(jsonString);
       if (customerData['name'] == customerName) {
@@ -522,6 +556,7 @@ class _PrinterPageState extends State<PrinterPage> {
         names.add(customerData['name']);
       }
     }
+    if (!mounted) return;
     setState(() {
       _customerNames = names.toSet().toList();
       if (_customerNames.isNotEmpty && !_customerNames.contains(_selectedCustomerName)) {
@@ -602,16 +637,15 @@ class _PrinterPageState extends State<PrinterPage> {
 
   void _showReceiptPreview() async {
     try {
-      final prefs = await SharedPreferences.getInstance();
       final lastOrder = await _getCurrentOrder();
 
       if (lastOrder == null) {
         showToast('No orders to preview');
         return;
       }
-      
+
       String previewContent = await _buildReceiptPreviewContent(lastOrder);
-      
+
       showDialog(
         context: context,
         builder: (BuildContext context) {
@@ -669,7 +703,7 @@ class _PrinterPageState extends State<PrinterPage> {
     var tel = prefs.getString('tel') ?? 'N/A';
     var address = prefs.getString('address') ?? 'Shop Address';
     var changeString = prefs.getString('changes') ?? '0';
-    double change = double.parse(changeString);
+    double change = double.tryParse(changeString) ?? 0;
     double truncatedChange = double.parse(change.toStringAsFixed(2));
     String roundedDownChangeString = truncatedChange.toString();
     var discountJson = prefs.getString('discount');
@@ -680,43 +714,43 @@ class _PrinterPageState extends State<PrinterPage> {
     var currencySymbol = prefs.getString('currencySymbol') ?? '\$';
     bool printQRCode = prefs.getBool('printReceiptId') ?? true;
     String? cashierName = await _getActiveCashierName();
-    
+
     String customerTel = '';
     if (customerName.isNotEmpty) {
       customerTel = await _getCustomerTel(customerName);
     }
 
     StringBuffer content = StringBuffer();
-    
+
     content.writeln('=' * 32);
     content.writeln(shopName.toUpperCase());
     content.writeln(address);
     content.writeln('Tel: $tel');
     content.writeln('-' * 32);
-    
+
     content.writeln('Customer: ${customerName.isNotEmpty ? customerName : "Walk-in Customer"}');
     if (customerTel.isNotEmpty) content.writeln('Customer Tel: $customerTel');
     if (cashierName != null && cashierName.isNotEmpty) content.writeln('Cashier: $cashierName');
-    
+
     content.writeln('-' * 32);
-    
+
     content.writeln('Invoice: ${lastOrder.orderNumber}');
     final now = DateTime.now();
     final formatter = DateFormat('MM/dd/yyyy H:m');
     content.writeln('Date: ${formatter.format(now)}');
     content.writeln('-' * 32);
-    
+
     content.writeln('Qty Item          Price   Total');
     content.writeln('-' * 32);
-    
+
     List<String> codes = (jsonDecode(prefs.getString('codes1') ?? '[]') as List<dynamic>).cast<String>();
     List<String> measuresFromPrefs = (jsonDecode(prefs.getString('measure') ?? '[]') as List<dynamic>).cast<String>();
-    
+
     double originalTotal = 0;
     for (var product in lastOrder.products) {
       originalTotal += product.price * product.quantity;
     }
-    
+
     for (int i = 0; i < lastOrder.products.length; i++) {
       Product product = lastOrder.products[i];
       int index = codes.indexOf(product.code);
@@ -724,19 +758,19 @@ class _PrinterPageState extends State<PrinterPage> {
       if (index != -1 && measuresFromPrefs.length > index) {
         quantityText += ' ${measuresFromPrefs[index]}';
       }
-      
+
       bool hasDiscount = _productHasDiscount(product);
       double displayPrice = product.price;
       double displayTotal = product.price * product.quantity;
-      
+
       if (hasDiscount) {
         displayPrice = _getDiscountedPrice(product);
         displayTotal = _getTotalWithDiscount(product);
       }
-      
+
       String priceStr = displayPrice.toStringAsFixed(2);
       String totalStr = displayTotal.toStringAsFixed(2);
-      
+
       String productNameDisplay = product.name;
       if (hasDiscount) {
         if (product.discountPercentage != null && product.discountPercentage! > 0) {
@@ -745,7 +779,7 @@ class _PrinterPageState extends State<PrinterPage> {
           productNameDisplay += ' (-$currencySymbol${product.discountAmount!.toStringAsFixed(2)})';
         }
       }
-      
+
       List<String> nameLines = wrapText(productNameDisplay, 18);
       for (int j = 0; j < nameLines.length; j++) {
         if (j == 0) {
@@ -757,14 +791,14 @@ class _PrinterPageState extends State<PrinterPage> {
         }
       }
     }
-    
+
     content.writeln('-' * 32);
-    
+
     bool hasAnyDiscount = discount != null || lastOrder.products.any((p) => _productHasDiscount(p));
     if (hasAnyDiscount) {
       content.writeln('DISCOUNT SUMMARY');
       content.writeln('Original Total: $currencySymbol${originalTotal.toStringAsFixed(2)}');
-      
+
       if (discount != null) {
         if (discount.type == DiscountType.Percentage) {
           content.writeln('Discount: ${discount.value}% off');
@@ -786,11 +820,11 @@ class _PrinterPageState extends State<PrinterPage> {
       }
       content.writeln('-' * 32);
     }
-    
+
     content.writeln('TOTAL: ${" " * 10}$currencySymbol${lastOrder.total.toStringAsFixed(2)}');
     content.writeln('=' * 32);
-    
-    // --- NEW: CREDIT VS CASH PREVIEW LOGIC ---
+
+    // --- CREDIT VS CASH PREVIEW LOGIC ---
     if (lastOrder.paymentMethod?.toLowerCase() == 'credit') {
       content.writeln('PAYMENT METHOD: CREDIT');
       content.writeln('Debtor: ${lastOrder.debtorName ?? "N/A"}');
@@ -807,20 +841,20 @@ class _PrinterPageState extends State<PrinterPage> {
       content.writeln('Change: ${" " * 8}$currencySymbol$roundedDownChangeString');
     }
     // -----------------------------------------
-    
+
     content.writeln();
     content.writeln('Thank you!');
     content.writeln(formatter.format(DateTime.now()));
-    
+
     if (printQRCode) {
       content.writeln();
-      String qrJson = prefs.getString('fiscalQr_${lastOrder.orderNumber}') 
+      String qrJson = prefs.getString('fiscalQr_${lastOrder.orderNumber}')
             ?? jsonEncode({"invoice": lastOrder.orderNumber});
       content.writeln('[QR Code: $qrJson]');
     }
-    
+
     content.writeln('=' * 32);
-    
+
     return content.toString();
   }
 
@@ -910,7 +944,7 @@ class _PrinterPageState extends State<PrinterPage> {
             Padding(
               padding: const EdgeInsets.only(left: 10.0, right: 10.0, top: 10),
               child: ElevatedButton(
-                onPressed: _connected ? _tesPrint : null,
+                onPressed: _device != null ? _tesPrint : null,
                 child: const Text('Print Receipt'),
               ),
             ),
@@ -922,7 +956,8 @@ class _PrinterPageState extends State<PrinterPage> {
                   prefs.setString('changes', '');
                   prefs.remove('discount');
                   prefs.remove('creditAmount');
-                  _disconnect();
+                  await _disconnect();
+                  if (!mounted) return;
                   if (Navigator.canPop(context)) {
                     Navigator.pop(context);
                   } else {
@@ -989,19 +1024,19 @@ class _PrinterPageState extends State<PrinterPage> {
   List<int> _addWrappedProductRow(Generator generator, Product product, String quantityText) {
     final List<int> bytes = [];
     bool hasDiscount = _productHasDiscount(product);
-    
+
     double displayPrice = product.price;
     double displayTotal = product.price * product.quantity;
     String priceDisplay = displayPrice.toStringAsFixed(2);
     String totalDisplay = displayTotal.toStringAsFixed(2);
-    
+
     if (hasDiscount) {
       displayPrice = _getDiscountedPrice(product);
       displayTotal = _getTotalWithDiscount(product);
       priceDisplay = displayPrice.toStringAsFixed(2);
       totalDisplay = displayTotal.toStringAsFixed(2);
     }
-    
+
     String productNameDisplay = product.name;
     if (hasDiscount) {
       if (product.discountPercentage != null && product.discountPercentage! > 0) {
@@ -1010,9 +1045,9 @@ class _PrinterPageState extends State<PrinterPage> {
         productNameDisplay += ' (-$currencySymbol${product.discountAmount!.toStringAsFixed(2)})';
       }
     }
-    
+
     List<String> nameLines = wrapText(productNameDisplay, 18);
-    
+
     for (int j = 0; j < nameLines.length; j++) {
       String qtyDisplay = (j == 0) ? quantityText : '';
       bytes.addAll(generator.row([
@@ -1022,12 +1057,12 @@ class _PrinterPageState extends State<PrinterPage> {
         PosColumn(text: (j == 0) ? totalDisplay : '', width: 2, styles: PosStyles(align: PosAlign.right)),
       ]));
     }
-    
+
     if (hasDiscount) {
       double originalTotal = product.price * product.quantity;
       double discountedTotal = displayTotal;
       double savings = originalTotal - discountedTotal;
-      
+
       if (savings > 0) {
         bytes.addAll(generator.row([
           PosColumn(text: '', width: 2),
